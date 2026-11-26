@@ -1,0 +1,8 @@
+name: hermes-rc
+version: "0.2.0"
+description: "/rc remote control: continue your Hermes sessions live from the Tether Android app"
+author: dork40
+requires_hermes: ">=0.23.0"
+provides_hooks:
+  - on_session_prompt
+  - post_llm_call
