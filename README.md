@@ -14,6 +14,9 @@ Pieces
   test/               fake-phone scripts for testing the bridge from the PC
 
 Install
+  One command:   hermes plugins install dork40/hermes-rc --force --enable
+  (--force is needed because Hermes's scanner asks you to confirm community plugins that run
+  shell commands; see plugin/hermes-rc/README.md for exactly what it runs.)
   From the Hermes plugin catalog (once listed):  hermes plugins install hermes-rc
   Or from this repo:
     ./install.sh               links + enables the plugin, installs the service, opens the firewall
