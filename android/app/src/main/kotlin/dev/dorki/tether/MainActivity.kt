@@ -73,6 +73,9 @@ class MainActivity : Activity() {
     private var chips: LinearLayout? = null
     private var listTitles = HashMap<String, String>()
     private var allRows = JSONArray()
+    private var recentRows = JSONArray()
+    private var linkBanner: TextView? = null
+    private var quickRow: LinearLayout? = null
     private var search = ""
 
     private val onEvent: (JSONObject) -> Unit = { handle(it) }
@@ -230,8 +233,14 @@ class MainActivity : Activity() {
         statusView.setTextColor(if (online) Ui.GOOD else Ui.MUTED)
         statusView.background = Ui.rect(if (online) (Ui.GOOD and 0x00FFFFFF or 0x1F000000) else Ui.SURFACE, dpf(20f),
             if (online) (Ui.GOOD and 0x00FFFFFF or 0x40000000) else Ui.STROKE, dp(1))
+        linkBanner?.let { b ->
+            val down = screen == Screen.CHAT && Link.state != Link.State.ONLINE && Link.state != Link.State.UNPAIRED
+            b.visibility = if (down) View.VISIBLE else View.GONE
+            b.text = if (Link.state == Link.State.CONNECTING) "Reconnecting to $host…  you'll catch up on anything you missed"
+                     else "Can't reach $host right now. Tap to try again."
+        }
         if (Link.state == Link.State.ONLINE) when (screen) {
-            Screen.LIST -> Link.send("list")
+            Screen.LIST -> { Link.send("list"); Link.send("recent") }
             Screen.CHAT -> if (sid.isNotEmpty()) Link.send("open", "session_id" to sid)
             else -> {}
         }
@@ -298,6 +307,7 @@ class MainActivity : Activity() {
 
     private fun showList() {
         screen = Screen.LIST; sid = ""; Link.openSession = ""; messages = null; sendBtn = null; composer = null
+        linkBanner = null; quickRow = null
         titleView.text = Prefs.host(this)?.name ?: "Sessions"
         setSub("open sessions")
         setActions("Settings" to { startActivity(Intent(this, SettingsActivity::class.java)) },
@@ -307,7 +317,7 @@ class MainActivity : Activity() {
         col.addView(emptyCard(if (Link.state == Link.State.ONLINE) "Loading…" else "Waiting for your PC…", ""))
         body.removeAllViews(); body.addView(ScrollView(this).apply { addView(col) })
         hideKeyboard()
-        Link.send("list")
+        Link.send("list"); Link.send("recent")
     }
 
     private fun emptyCard(title: String, detail: String) = LinearLayout(this).apply {
@@ -325,7 +335,8 @@ class MainActivity : Activity() {
         col.removeAllViews()
         if (rows.length() == 0) {
             col.addView(emptyCard("No sessions open on ${Prefs.host(this)?.name ?: "your PC"}",
-                "Start Hermes on the PC, or tap New to start one from here."))
+                "Start Hermes on the PC, tap New, or pick up an earlier one below."))
+            renderRecent(col)
             return
         }
         if (sharedFiles.isNotEmpty() || sharedText.isNotEmpty())
@@ -357,6 +368,32 @@ class MainActivity : Activity() {
             card.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
             card.addView(label("›", 20f, Ui.MUTED).apply { setPadding(dp(10), 0, 0, 0) })
             col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        renderRecent(col)
+    }
+
+    /** Saved sessions that aren't open anywhere: quieter rows under the open ones. */
+    private fun renderRecent(col: LinearLayout) {
+        if (recentRows.length() == 0) return
+        col.addView(label("EARLIER", 11.5f, Ui.MUTED, Ui.MEDIUM).apply {
+            typeface = Typeface.MONOSPACE; letterSpacing = 0.08f; setPadding(dp(4), dp(14), 0, dp(8))
+        })
+        for (i in 0 until recentRows.length()) {
+            val r = recentRows.getJSONObject(i)
+            val id = r.getString("id")
+            listTitles[id] = r.optString("title")
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(11), dp(14), dp(11))
+                background = Ui.rect(Color.TRANSPARENT, dpf(10f), Ui.STROKE, dp(1))
+                isClickable = true; setOnClickListener { openSession(id) }
+            }
+            row.addView(label(r.optString("title").ifEmpty { "Untitled" }, 14.5f, Ui.TEXT_DIM, Ui.MEDIUM).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val meta = listOfNotNull(ago(r.optDouble("started_at", 0.0)).takeIf { it.isNotEmpty() },
+                r.optString("model").takeIf { it.isNotEmpty() }?.let { shortModel(it) }, "${r.optInt("messages")} msgs").joinToString(" · ")
+            row.addView(label(meta, 11.5f, Ui.MUTED).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(3), 0, 0) })
+            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
     }
 
@@ -405,6 +442,20 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE; setPadding(dp(20), dp(4), dp(20), dp(6)); visibility = View.GONE
         }
         wrap.addView(workingLine)
+        linkBanner = label("", 12.5f, Ui.TEXT_DIM).apply {
+            setPadding(dp(14), dp(9), dp(14), dp(9)); visibility = View.GONE
+            background = Ui.rect(Ui.SURFACE_HI, dpf(10f), Ui.STROKE_HI, dp(1))
+            setOnClickListener { Link.reconnectNow() }
+            if (Link.state == Link.State.CONNECTING || Link.state == Link.State.OFFLINE) {
+                visibility = View.VISIBLE; text = "Reconnecting to ${Prefs.host(this@MainActivity)?.name ?: "your PC"}…"
+            }
+        }
+        wrap.addView(linkBanner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), 0, dp(10), dp(6)) })
+        val qs = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = false }
+        quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), dp(6)) }
+        qs.addView(quickRow)
+        wrap.addView(qs)
+        renderQuick()
 
         // composer: one rounded panel holding files, the text box and the tool row
         val panel = LinearLayout(this).apply {
@@ -446,6 +497,32 @@ class MainActivity : Activity() {
         renderChips()
         body.removeAllViews(); body.addView(wrap)
         refreshSend()
+    }
+
+    /** One-tap messages. Tap sends it, long-press to remove, + to add your own. */
+    private fun renderQuick() {
+        val row = quickRow ?: return
+        row.removeAllViews()
+        fun chip(text: String, dim: Boolean, click: () -> Unit, long: (() -> Unit)?) = label(text, 13f, if (dim) Ui.MUTED else Ui.TEXT_DIM, Ui.MEDIUM).apply {
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = Ui.rect(Ui.SURFACE, dpf(20f), Ui.STROKE, dp(1))
+            setOnClickListener { click() }
+            long?.let { l -> setOnLongClickListener { l(); true } }
+        }.also { row.addView(it, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }) }
+        for (q in Prefs.quick(this)) chip(q, false, {
+            if (sid.isEmpty()) toast("Still opening the session…")
+            else if (!Link.send("send", "text" to q, "files" to JSONArray())) toast("Not connected to your PC.")
+        }) {
+            Sheet.confirm(this, "Remove \"$q\"?", "It comes off your quick buttons.", "Remove", danger = true) {
+                Prefs.setQuick(this, Prefs.quick(this) - q); renderQuick()
+            }
+        }
+        chip("+", true, {
+            Sheet.input(this, "New quick button", "What it sends, e.g. Back it up", "", "Add") { t ->
+                val v = t.trim()
+                if (v.isNotEmpty()) { Prefs.setQuick(this, Prefs.quick(this).filter { it != v } + v); renderQuick() }
+            }
+        }, null)
     }
 
     private fun submit() {
@@ -596,6 +673,7 @@ class MainActivity : Activity() {
             "command_output" -> addCommandOutput(o.optString("command"), o.optString("text"))
             "sessions_changed" -> if (screen == Screen.LIST) Link.send("list")
             "sessions" -> renderSessions(o.optJSONArray("sessions") ?: JSONArray())
+            "recent" -> { recentRows = o.optJSONArray("sessions") ?: JSONArray(); if (screen == Screen.LIST) renderSessions(allRows) }
             "history" -> if (screen == Screen.CHAT && (sid.isEmpty() || sid == o.optString("session_id"))) loadHistory(o)
             "user" -> addUser(o.optString("text"), o.optBoolean("queued"))
             "busy" -> setBusy(o.optBoolean("on"))

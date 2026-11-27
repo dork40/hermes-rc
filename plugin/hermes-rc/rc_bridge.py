@@ -9,7 +9,8 @@ live session.
 Phone protocol (one JSON object per WebSocket text frame):
   phone -> bridge   {"op": ..., ...}
     hello  {token, device}            first frame, required
-    list   {}                         recent + running sessions
+    list   {}                         sessions open on the PC right now
+    recent {}                         older saved sessions (not open anywhere)
     open   {session_id}               attach to a session, get its history
     new    {cwd?}                     create a fresh session and open it
     send   {text}                     submit a prompt to the open session
@@ -33,6 +34,8 @@ import ssl
 import sys
 import time
 import uuid
+
+import websockets
 from pathlib import Path
 
 CONF_DIR = Path(os.environ.get("HERMES_RC_HOME", Path.home() / ".config" / "hermes-rc"))
@@ -217,12 +220,16 @@ class Phone:
                 await self.send(ev="ready", host=os.uname().nodename)
                 PHONES.add(self)
                 close_qr_popup()
-                async for raw in self.ws:
-                    try:
-                        await self._handle(json.loads(raw))
-                    except Exception as exc:  # report, keep the connection
-                        log.warning("op failed: %s", exc)
-                        await self.send(ev="error", text=str(exc) or exc.__class__.__name__)
+                try:
+                    async for raw in self.ws:
+                        try:
+                            await self._handle(json.loads(raw))
+                        except Exception as exc:  # report, keep the connection
+                            log.warning("op failed: %s", exc)
+                            await self.send(ev="error", text=str(exc) or exc.__class__.__name__)
+                except websockets.exceptions.ConnectionClosed as exc:
+                    # the phone went away (screen off, lost signal); it reconnects and catches up by itself
+                    log.info("phone link dropped: %s", exc)
         except Exception as exc:
             log.warning("gateway connection failed: %s", exc)
             await self.send(ev="error", text=f"Hermes gateway unavailable: {exc}", fatal=True)
@@ -254,6 +261,19 @@ class Phone:
                              "status": s.get("status") or "idle"})
             rows.sort(key=lambda r: r.get("last_active") or 0, reverse=True)
             await self.send(ev="sessions", sessions=rows)
+        elif op == "recent":
+            # Saved sessions you can pick up again, newest first; the open ones are already in "list".
+            live = {s["id"] for s in (await c.rpc("session.active_list")).get("sessions", [])}
+            stored = await c.rpc("session.list", scope="stored", limit=40)
+            rows = []
+            for s in stored.get("sessions", []):
+                if s["id"] in live or s.get("source") in ("cron", "subagent", "kanban") or not s.get("message_count"):
+                    continue
+                rows.append({"id": s["id"], "title": s.get("title") or s.get("preview") or "Untitled",
+                             "started_at": s.get("started_at"), "messages": s.get("message_count", 0),
+                             "model": str(s.get("model") or "").split("/")[-1]})
+            rows.sort(key=lambda r: r.get("started_at") or 0, reverse=True)
+            await self.send(ev="recent", sessions=rows[:25])
         elif op == "open":
             await self._open(await c.rpc("session.resume", session_id=msg["session_id"]))
         elif op == "new":
@@ -511,7 +531,7 @@ async def main():
 
     alerts = await alert_server()
     async with serve(handler, "0.0.0.0", PORT, ssl=ctx, process_request=serve_file, max_size=8 * 1024 * 1024,
-                     ping_interval=20, ping_timeout=20):
+                     ping_interval=25, ping_timeout=60):
         log.info("hermes-rc bridge on wss://0.0.0.0:%d (fingerprint %s…)", PORT, cert_fingerprint()[:16])
         async with alerts:
             await asyncio.Future()

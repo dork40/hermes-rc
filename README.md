@@ -7,6 +7,13 @@ replies stream in, tool calls show as log lines, approvals and questions pop up 
 cards, and the terminal and phone stay in sync (both are viewers of the same
 gateway session).
 
+In the app
+  Sessions       the ones open on the PC, plus an "Earlier" list of saved ones to pick back up
+  Quick buttons  one tap sends a message (Continue, What's left?, ...); + adds one, long-press removes
+  Voice          dictate a message with the phone's speech recognizer
+  Notifications  approvals (Allow / Deny right from the notification) and "finished" (both off by default)
+  Reconnecting   if the link drops, a banner shows it and the session catches up when it's back
+
 Pieces
   plugin/hermes-rc/   Hermes plugin: /rc command, alert hooks, and the bridge (rc_bridge.py)
   bridge/run.sh       launcher for the optional systemd user service

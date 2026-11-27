@@ -65,10 +65,11 @@ object Link {
     fun networkChanged() {
         if (!wanted) return
         if (state == State.ONLINE && route == "home Wi-Fi") return
+        attempt = 0
         main.postDelayed({ generation++; ws?.cancel(); connect(0) }, 1500)
     }
 
-    fun reconnectNow() { if (wanted && state != State.ONLINE) { generation++; ws?.cancel(); connect(0) } }
+    fun reconnectNow() { if (wanted && state != State.ONLINE) { attempt = 0; generation++; ws?.cancel(); connect(0) } }
 
     fun send(op: String, vararg kv: Pair<String, Any?>): Boolean {
         val o = JSONObject().put("op", op)

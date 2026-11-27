@@ -51,6 +51,13 @@ object Prefs {
     fun showTools(ctx: Context) = p(ctx).getBoolean("tools", true)
     fun setShowTools(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("tools", v).apply()
 
+    /** One-tap messages above the composer. */
+    fun quick(ctx: Context): List<String> {
+        val raw = p(ctx).getString("quick", null) ?: return listOf("Continue", "What's left?", "Back it up")
+        return try { org.json.JSONArray(raw).let { a -> (0 until a.length()).map { a.getString(it) } } } catch (e: Exception) { emptyList() }
+    }
+    fun setQuick(ctx: Context, v: List<String>) = p(ctx).edit().putString("quick", org.json.JSONArray(v).toString()).apply()
+
     fun lastSession(ctx: Context) = p(ctx).getString("last", "") ?: ""
     fun setLastSession(ctx: Context, v: String) = p(ctx).edit().putString("last", v).apply()
 }
