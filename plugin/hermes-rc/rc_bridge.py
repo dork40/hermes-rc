@@ -47,6 +47,44 @@ HISTORY_LIMIT = 200            # messages sent to the phone on open
 UPLOADS = Path.home() / "Downloads" / "Tether"   # files sent from the phone land here
 MAX_UPLOAD = 2 * 1024 ** 3
 MAX_SERVE = 400 * 1024 ** 2   # biggest file the phone can pull back
+HERMES_HOME = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes")).expanduser().resolve()
+
+# /file only serves files that were shared with the phone: media paths that appeared in a message
+# the bridge sent to it, plus the phone's own uploads. Nothing under the Hermes home, ever.
+MEDIA_PATH = re.compile(r"(?<![\w/])((?:~|/home/[^/\s]+|/tmp)/[^\s`'\"<>|)\]]+?\.(?:png|jpe?g|gif|webp|bmp|heic|mp4|mov|webm|mkv|m4v|mp3|m4a|wav|ogg|opus|flac|aac|pdf))(?=$|[\s`'\"<>|)\],.:;!?])", re.I)
+SHARED: set[Path] = set()
+
+
+def _servable(raw: str) -> Path | None:
+    try:
+        path = Path(raw).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not path.is_file() or path.is_relative_to(HERMES_HOME) or path.is_relative_to(CONF_DIR.resolve()):
+        return None
+    home = Path.home().resolve()
+    if path.is_relative_to(home) and any(part.startswith(".") for part in path.relative_to(home).parts):
+        return None
+    return path
+
+
+def share(text: str) -> None:
+    """Record media paths mentioned in an outgoing message as shared with the phone."""
+    for m in MEDIA_PATH.finditer(text):
+        p = _servable(m.group(1))
+        if p:
+            SHARED.add(p)
+
+
+def _walk_strings(obj, out: list[str]) -> None:
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _walk_strings(v, out)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _walk_strings(v, out)
 
 
 def _human(n: int) -> str:
@@ -197,6 +235,11 @@ class Phone:
         self.uploads: dict[str, dict] = {}
 
     async def send(self, **frame):
+        texts: list[str] = []
+        _walk_strings(frame, texts)
+        for t in texts:
+            if "/" in t:
+                share(t)
         try:
             await self.ws.send(json.dumps(frame))
         except Exception:  # closed; the main loop notices
@@ -327,6 +370,7 @@ class Phone:
             u["kind"] = ("image" if m.startswith("image/") else "video" if m.startswith("video/")
                          else "audio" if m.startswith("audio/") else "file")
             u["size_h"] = _human(u["size"])
+            SHARED.add(Path(u["path"]).resolve())
             await self.send(ev="uploaded", id=msg["id"], path=u["path"], kind=u["kind"], size=u["size"])
         elif op == "approve_remote":
             # Answer from a notification without opening the session in the app.
@@ -500,7 +544,7 @@ async def main():
 
     def serve_file(connection, request):
         """GET /file?path=...  (Authorization: Bearer <token>) -> the file, so the phone can show
-        images, play video/audio that you sent or Hermes made. Only files under your home folder."""
+        images, play video/audio that you sent or Hermes made. Only files shared with the phone (see SHARED)."""
         if not request.path.startswith("/file"):
             return None  # normal WebSocket upgrade
         from urllib.parse import urlsplit, parse_qs
@@ -514,15 +558,8 @@ async def main():
         if not secrets.compare_digest(auth, "Bearer " + conf["token"]):
             return reply(401, "Unauthorized")
         raw = (parse_qs(urlsplit(request.path).query).get("path") or [""])[0]
-        try:
-            path = Path(raw).expanduser().resolve()
-        except OSError:
-            return reply(400, "Bad Request")
-        home = Path.home().resolve()
-        allowed = path.is_relative_to(home) or path.is_relative_to(Path("/tmp"))
-        hidden = any(part.startswith(".") and part not in (".hermes", ".cache") for part in path.relative_to(home).parts) \
-            if path.is_relative_to(home) else False
-        if not allowed or hidden or not path.is_file():
+        path = _servable(raw)
+        if path is None or not (path in SHARED or path.is_relative_to(UPLOADS.resolve())):
             return reply(404, "Not Found")
         if path.stat().st_size > MAX_SERVE:
             return reply(413, "Too Large")
@@ -530,11 +567,31 @@ async def main():
         return reply(200, "OK", path.read_bytes(), ctype)
 
     alerts = await alert_server()
-    async with serve(handler, "0.0.0.0", PORT, ssl=ctx, process_request=serve_file, max_size=8 * 1024 * 1024,
+    hosts = listen_hosts(conf)
+    async with serve(handler, hosts, PORT, ssl=ctx, process_request=serve_file, max_size=8 * 1024 * 1024,
                      ping_interval=25, ping_timeout=60):
-        log.info("hermes-rc bridge on wss://0.0.0.0:%d (fingerprint %s…)", PORT, cert_fingerprint()[:16])
+        log.info("hermes-rc bridge on %s port %d (fingerprint %s…)", ", ".join(hosts), PORT, cert_fingerprint()[:16])
         async with alerts:
             await asyncio.Future()
+
+
+def tailscale_ips() -> list[str]:
+    import shutil
+    import subprocess
+    if not shutil.which("tailscale"):
+        return []
+    try:
+        out = subprocess.run(["tailscale", "ip"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ip for ip in out.split() if ip]
+
+
+def listen_hosts(conf: dict) -> list[str]:
+    """Loopback and Tailscale by default. The home network only when turned on with /rc lan on."""
+    if conf.get("lan"):
+        return ["0.0.0.0"]
+    return ["127.0.0.1", *tailscale_ips()]
 
 
 if __name__ == "__main__":

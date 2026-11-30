@@ -21,6 +21,10 @@ Pieces
   test/               fake-phone scripts for testing the bridge from the PC
 
 Install
+  Nothing to set up by hand. Install the plugin, type /rc on the PC, and it walks you
+  through it: a QR to download the Tether app, then the pairing QR. If your firewall is
+  in the way it tells you the one command to run.
+
   One command:   hermes plugins install dork40/hermes-rc --force --enable
   (--force is needed because Hermes's scanner asks you to confirm community plugins that run
   shell commands; see plugin/hermes-rc/README.md for exactly what it runs.)
@@ -35,9 +39,13 @@ Use
   /rc status     is it on, how many phones are connected
   /rc off        stop the bridge
   /rc repair     new pairing token (unpairs every phone)
+  /rc lan on     also allow the phone over your home Wi-Fi (off by default)
 
 How it connects
-  The phone tries the PC's home Wi-Fi address first, then its Tailscale address.
+  By default the bridge only listens on Tailscale (and the PC itself), so install Tailscale
+  on the PC and phone. On the same Wi-Fi without Tailscale, type /rc lan on.
+  The pairing code is only shown on the PC itself, never posted into a chat.
+  The phone only gets files that were shared with it, never Hermes's own files.
   TLS uses a self-signed cert made on first run; the phone pins its SHA-256 from the QR,
   and every connection must present the pairing token. Pairing data lives in
   ~/.config/hermes-rc/ (mode 700).

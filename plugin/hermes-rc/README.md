@@ -22,19 +22,29 @@ What this plugin does on your machine (disclosure)
   - Background process: /rc starts rc_bridge.py, a small server, as a detached child of
     Hermes, or as the systemd user service hermes-rc if you installed one. It keeps
     running until /rc off.
-  - Network: the bridge listens on TCP 8787 on all interfaces (TLS WebSocket) and on
-    127.0.0.1:8788 for alerts from the plugin. Every phone request needs the pairing token.
+  - Network: the bridge listens on TCP 8787 (TLS WebSocket) on loopback and your Tailscale
+    address only. The home network (all interfaces) is opt-in with /rc lan on. Alerts from
+    the plugin use 127.0.0.1:8788. Every phone request needs the pairing token.
     The phone pins the bridge's self-signed certificate. Nothing talks to third-party
     services.
   - Gateway access: for each phone, the bridge opens a normal local gateway client
     (hermes_cli.gateway_client.connect_gateway), the same way Desktop or the TUI does. Your
     phone gets the same control over Hermes sessions that a local viewer has.
   - Files: uploads from the phone are written to ~/Downloads/Tether/<date>/. The phone can
-    download files under your home folder (no dot-folders except .hermes/.cache) and /tmp,
-    up to 400 MB, so it can show images and media mentioned in the chat.
+    only download files that were shared with it: its own uploads, and media files (images,
+    video, audio, PDF) whose path appeared in a message the bridge sent to that phone.
+    Never anything under the Hermes home (~/.hermes), ~/.config/hermes-rc, or any
+    dot-folder. Up to 400 MB.
+  - Pairing code: /rc only shows the QR/token on the local CLI, TUI or Desktop. From a
+    messaging platform it replies "run /rc on the PC to pair"; /rc status and /rc off work
+    everywhere.
   - Stored data: ~/.config/hermes-rc/ (mode 700) holds the pairing token, the TLS
     key/cert, and logs.
-  - Shell commands: qrencode (QR code), tailscale ip (to add the Tailscale address to the
+  - Setup on first use: if qrencode isn't installed, /rc installs the small pure-Python
+    qrcode package into Hermes's environment (uv pip / pip) to draw the QR. The first /rc
+    also shows a QR + link to download the Tether app from this repo's GitHub releases.
+  - Shell commands: qrencode (QR code, if present), ufw status via sudo -n (only to tell
+    you the exact rule if the firewall blocks the port; it never changes the firewall), tailscale ip (to add the Tailscale address to the
     pairing code), systemctl --user (only if the service is installed), and on Hyprland,
     hyprctl + kitty to pop the QR code up in a small window.
   - Approvals: the plugin never answers approvals itself. It only relays your choice from
@@ -43,6 +53,6 @@ What this plugin does on your machine (disclosure)
     "finished" alerts to connected phones. Phone notifications are off by default.
 
 Firewall
-  Allow 8787/tcp from your LAN and Tailscale, e.g.
-    sudo ufw allow from <your LAN, e.g. 192.168.1.0/24> to any port 8787 proto tcp
+  /rc tells you if ufw is blocking the phone and prints the one rule to run, e.g.
     sudo ufw allow in on tailscale0 to any port 8787 proto tcp
+  (with /rc lan on: sudo ufw allow from <your LAN, e.g. 192.168.1.0/24> to any port 8787 proto tcp)
