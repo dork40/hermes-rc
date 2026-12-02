@@ -167,22 +167,12 @@ def _popup(uri: str) -> None:
 
 
 def _qrcode_module():
+    # Declared under python_dependencies in plugin.yaml, so Hermes installs it at
+    # plugin install time. We never install at runtime into Hermes's environment.
     try:
         import qrcode  # type: ignore
         return qrcode
     except ImportError:
-        pass
-    import sys
-    try:  # first run: fetch the small pure-Python QR library into Hermes's own environment
-        for cmd in ([shutil.which("uv"), "pip", "install", "--quiet", "--python", sys.executable, "qrcode"],
-                    [sys.executable, "-m", "pip", "install", "--quiet", "qrcode"]):
-            if cmd[0] and subprocess.run(cmd, capture_output=True, timeout=120).returncode == 0:
-                break
-        import importlib
-        importlib.invalidate_caches()
-        import qrcode  # type: ignore
-        return qrcode
-    except Exception:
         return None
 
 

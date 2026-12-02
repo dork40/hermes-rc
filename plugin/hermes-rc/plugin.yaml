@@ -6,3 +6,6 @@ requires_hermes: ">=0.23.0"
 provides_hooks:
   - on_session_prompt
   - post_llm_call
+python_dependencies:
+  - "qrcode>=7.4,<9"
+  - "websockets>=13,<16"

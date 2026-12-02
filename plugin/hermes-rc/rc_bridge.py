@@ -70,7 +70,11 @@ def _servable(raw: str) -> Path | None:
 
 def share(text: str) -> None:
     """Record media paths mentioned in an outgoing message as shared with the phone."""
-    for m in MEDIA_PATH.finditer(text):
+    # Cap the scan: the path regex is quadratic on huge messages, and no message that
+    # actually references a media file needs more than the first few KB scanned.
+    if "." not in text:
+        return
+    for m in MEDIA_PATH.finditer(text[:8192]):
         p = _servable(m.group(1))
         if p:
             SHARED.add(p)
